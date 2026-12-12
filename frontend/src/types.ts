@@ -110,7 +110,7 @@ export interface AnalyzeResponse {
   deliverables_checklist: ChecklistItem[];
   readiness_index: number;
   telemetry: AuditTelemetry;
-  mode: 'gemini' | 'offline_fallback' | 'empty_input';
+  mode: 'gemini' | 'offline_fallback' | 'empty_input' | 'static_client_fallback';
 }
 
 export interface HighlightSpan {

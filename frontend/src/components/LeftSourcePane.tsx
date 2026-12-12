@@ -191,7 +191,7 @@ export const LeftSourcePane: React.FC<LeftSourcePaneProps> = ({
   return (
     <section
       aria-label="Client Request Source Pane"
-      className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"
+      className="flex h-full flex-col rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"
     >
       {/* Top Bar: Title + Privacy Shield Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
@@ -268,10 +268,10 @@ export const LeftSourcePane: React.FC<LeftSourcePaneProps> = ({
               className="group flex flex-col items-start rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 disabled:opacity-50"
             >
               <div className="flex w-full items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-800 group-hover:text-indigo-900">
+                <span className="text-xs font-semibold text-slate-800 group-hover:text-indigo-900 truncate">
                   {preset.label}
                 </span>
-                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 border border-slate-200">
+                <span className="shrink-0 whitespace-nowrap rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 border border-slate-200">
                   {preset.badge}
                 </span>
               </div>
@@ -284,7 +284,7 @@ export const LeftSourcePane: React.FC<LeftSourcePaneProps> = ({
       </div>
 
       {/* Main Content: Editable Textarea OR Locked Grounded Highlighter */}
-      <div className="flex-1 p-4 flex flex-col min-h-[340px]">
+      <div className="flex-1 p-3.5 flex flex-col min-h-0">
         {isLocked && analysis ? (
           <div className="flex flex-col flex-1">
             {/* WCAG AA Legend */}
@@ -317,7 +317,7 @@ export const LeftSourcePane: React.FC<LeftSourcePaneProps> = ({
 
             {/* Highlighted Transcript */}
             <div
-              className="flex-1 rounded-lg border border-slate-200 bg-slate-50/40 p-4 font-sans text-sm leading-7 text-slate-800 whitespace-pre-wrap overflow-y-auto max-h-[460px]"
+              className="flex-1 rounded-lg border border-slate-200 bg-slate-50/40 p-3.5 font-sans text-sm leading-7 text-slate-800 whitespace-pre-wrap overflow-y-auto min-h-[200px]"
               aria-label="Annotated client request"
             >
               {analysis.raw_text.trim().length === 0 ? (
