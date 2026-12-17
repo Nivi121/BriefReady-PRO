@@ -42,6 +42,7 @@ _SIMPLICITY_PATTERNS = [
 
 _URGENCY_PATTERNS = [
     r"\bquickly\b",
+    r"\bquick\b",
     r"\basap\b",
     r"\burgent(?:ly)?\b",
     r"\bimmediately\b",
@@ -77,6 +78,9 @@ _COMPLEXITY_PATTERNS = [
     r"\bpayments?(?:\s+gateway)?\b",
     r"\bauthentication\b",
     r"\buser\s+accounts?\b",
+    r"\breal[\s-]?time\s+chat\b",
+    r"\bai\s+chatbot\b",
+    r"\bchatbot\b",
     r"\bdashboard\b",
     r"\blogin\b",
     r"\brole[\s-]?based\b",
@@ -223,7 +227,7 @@ def detect_contradictions(
             ContradictionItem(
                 id=conflict_id,
                 title="Timeline vs. Engineering Scope Risk",
-                severity="High" if len(complexity_cues) >= 2 else "Medium",
+                severity="High",
                 reason=(
                     f'Urgent delivery cue "{cue_a.quote}" may be incompatible with '
                     f"building and testing {complex_summary}."

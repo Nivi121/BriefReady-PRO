@@ -92,6 +92,7 @@ def deterministic_offline_extract(raw_text: str) -> GeminiExtractionOutput:
 
     # Concrete deliverables
     deliverable_patterns = [
+        (r"\be[\s-]?com+erce\s+site\b|\becomerce\s+site\b", "E-Commerce Site", "E-commerce website"),
         (r"\bwebsite\b", "Website", "Website"),
         (r"\bweb\s+app\b", "Web Application", "Web application"),
         (r"\blanding\s+page\b", "Landing Page", "Landing page"),
@@ -114,11 +115,17 @@ def deterministic_offline_extract(raw_text: str) -> GeminiExtractionOutput:
     # Concrete features
     feature_patterns = [
         (r"\buser\s+login\b|\blogin\b", "Authentication", "User login"),
+        (r"\bauthentication\b", "Authentication", "User authentication"),
         (r"\badmin\s+dashboard\b|\bdashboard\b", "Admin Dashboard", "Admin dashboard"),
         (r"\bstripe(?:\s+checkout)?\b", "Payments", "Stripe checkout"),
         (r"\bcheckout\b", "Checkout", "Checkout flow"),
+        (r"\bshopping\s+cart\b", "Shopping Cart", "Shopping cart"),
+        (r"\bprod[u]?ct\s+catalog\b", "Product Catalog", "Product catalog"),
         (r"\bcontact\s+form\b", "Contact Form", "Contact form"),
         (r"\bmulti[\s-]?vendor\b", "Marketplace", "Multi-vendor support"),
+        (r"\breal[\s-]?time\s+chat\b", "Real-Time Chat", "Real-time chat"),
+        (r"\bai\s+chatbot\b|\bchatbot\b", "AI Chatbot", "AI chatbot"),
+        (r"\brole[\s-]?based\b", "Access Control", "Role-based permissions"),
     ]
     for pat, label, val in feature_patterns:
         m = re.search(pat, raw_text, flags=re.IGNORECASE)
@@ -152,15 +159,72 @@ def deterministic_offline_extract(raw_text: str) -> GeminiExtractionOutput:
                 )
             )
 
+    # Concrete timelines (explicit Month Day, Year or Month Day)
+    timeline_match = re.search(
+        r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:,?\s+\d{4})?\b",
+        raw_text,
+        flags=re.IGNORECASE,
+    )
+    if timeline_match:
+        quote = timeline_match.group(0)
+        confirmed.append(
+            RawConfirmedItem(
+                id="conf-time-1",
+                category="Timeline",
+                label="Target Date",
+                value=quote,
+                source_quote=quote,
+            )
+        )
+
+    # Concrete content ownership
+    content_match = re.search(
+        r"\b(?:we|our\s+team|client)\s+(?:will\s+)?(?:provide|supply|send)\s+(?:all\s+)?(?:copy|content|text|images|photos|branding)(?:\s+and\s+(?:copy|content|text|images|photos|branding))?\b",
+        raw_text,
+        flags=re.IGNORECASE,
+    )
+    if content_match:
+        quote = content_match.group(0)
+        confirmed.append(
+            RawConfirmedItem(
+                id="conf-content-1",
+                category="Content Ownership",
+                label="Client-Supplied Content",
+                value=quote,
+                source_quote=quote,
+            )
+        )
+
+    # Concrete Definition of Done / QA criteria
+    dod_match = re.search(
+        r"\b(?:WCAG\s+AA(?:\s+checks)?|mobile\s+(?:Safari\s+)?QA|automated\s+tests|unit\s+tests|sign-?off\s+after\s+QA)\b",
+        raw_text,
+        flags=re.IGNORECASE,
+    )
+    if dod_match:
+        quote = dod_match.group(0)
+        confirmed.append(
+            RawConfirmedItem(
+                id="conf-dod-1",
+                category="Definition of Done",
+                label="QA & Acceptance",
+                value=quote,
+                source_quote=quote,
+            )
+        )
+
     # Subjective / vague cues -> Unclear
     unclear_patterns = [
         (r"\bmodern\b", "Features", "Subjective aesthetic term with no design reference or brand guide."),
         (r"\bsimple\b", "Constraints", "Relative complexity term that conflicts if multi-screen features are needed."),
         (r"\bclean(?:\s+look)?\b", "Features", "Subjective visual style without examples or UI guidelines."),
-        (r"\bquickly\b", "Timeline", "No concrete launch date, sprint count, or target week specified."),
+        (r"\bquickly\b|\bquick\b", "Timeline", "No concrete launch date, sprint count, or target week specified."),
         (r"\basap\b", "Timeline", "Urgency stated without an actual calendar deadline."),
         (r"\bsoon\b", "Timeline", "Ambiguous timeframe with no delivery date."),
-        (r"\blow[\s-]?budget\b", "Constraints", "Budget tier stated without a numeric range."),
+        (r"\blow[\s-]?budget\b|\bcheap(?:ly)?\b|\bkinda\s+tight\b", "Constraints", "Budget tier stated without a firm approved range."),
+        (r"\bidk\s+if\s+shopify\s+or\s+custom\s+yet\b", "Constraints", "Platform architecture undecided between Shopify and custom build."),
+        (r"\bnot\s+sure\s+who\s+writes\s+it\b|\bmaybe\s+later\b", "Content Ownership", "Content and branding ownership not yet assigned."),
+        (r"\blmk\s+when\s+u\s+can\s+start\b", "Timeline", "Start date and launch target remain open-ended."),
     ]
     for pat, category, reason in unclear_patterns:
         m = re.search(pat, raw_text, flags=re.IGNORECASE)

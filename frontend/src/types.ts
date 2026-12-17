@@ -122,3 +122,49 @@ export interface HighlightSpan {
   targetCardId: string;
   targetTab: 'confirmed' | 'unclear' | 'conflicts';
 }
+
+export type RetentionMode = 'ephemeral' | 'persisted_workspace';
+export type BriefLifecycleStatus =
+  | 'Draft'
+  | 'In Clarification'
+  | 'Ready for Estimate'
+  | 'Approved';
+
+export interface DomainProfile {
+  id: string;
+  name: string;
+  description: string;
+  weights: Record<DimensionCategory, number>;
+  ready_for_estimate_threshold: number;
+  required_dimensions: DimensionCategory[];
+}
+
+export interface FieldChange {
+  category: DimensionCategory;
+  change_type: 'resolved' | 'amended' | 'unchanged' | 'reverted_to_tbc';
+  previous_value: string;
+  new_value: string;
+  trigger_quote: string | null;
+  reason: string;
+}
+
+export interface VersionDiff {
+  from_version: number;
+  to_version: number;
+  resolved_count: number;
+  amended_count: number;
+  remaining_tbc_count: number;
+  readiness_delta: number;
+  field_changes: FieldChange[];
+}
+
+export interface MergeReplyResponse {
+  version: number;
+  status: BriefLifecycleStatus;
+  retention_mode: RetentionMode;
+  domain_profile_id: string;
+  ready_for_estimate: boolean;
+  blocking_dimensions: DimensionCategory[];
+  merged_brief: AnalyzeResponse;
+  diff: VersionDiff;
+}

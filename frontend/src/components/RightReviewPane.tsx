@@ -12,12 +12,19 @@ import {
   type AnalyzeResponse,
   type BriefField,
   type DimensionCategory,
+  type DomainProfile,
 } from '../types';
+import { BUILTIN_PROFILES } from '../utils/readiness';
 
 interface RightReviewPaneProps {
   analysis: AnalyzeResponse | null;
   briefFields: Record<DimensionCategory, BriefField> | null;
   liveReadinessIndex: number;
+  briefVersion: number;
+  selectedProfile: DomainProfile;
+  onChangeProfile: (profileId: string) => void;
+  readyForEstimate: boolean;
+  blockingDimensions: DimensionCategory[];
   activeCardId: string | null;
   onSelectCitation: (cardId: string) => void;
 }
@@ -26,6 +33,11 @@ export const RightReviewPane: React.FC<RightReviewPaneProps> = ({
   analysis,
   briefFields,
   liveReadinessIndex,
+  briefVersion,
+  selectedProfile,
+  onChangeProfile,
+  readyForEstimate,
+  blockingDimensions,
   activeCardId,
   onSelectCitation,
 }) => {
@@ -115,27 +127,60 @@ export const RightReviewPane: React.FC<RightReviewPaneProps> = ({
       aria-label="3-Bucket Audit and Readiness Workspace"
       className="flex h-full flex-col rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"
     >
-      {/* Top: Brief Readiness Index Meter */}
-      <div className="border-b border-slate-200 bg-slate-50 px-3.5 py-3">
-        <div className="flex items-center justify-between gap-2">
+      {/* Top: Brief Readiness Index Meter + Domain Profile */}
+      <div
+        className="border-b border-slate-200 bg-slate-50 px-3.5 py-3 transition-colors duration-300"
+        aria-live="polite"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Brief Readiness Index
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                Brief Readiness Index
+              </span>
+              <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-900 border border-indigo-200">
+                v{briefVersion}
+              </span>
+            </div>
             <div className="flex items-center gap-2 mt-0.5">
-              <span className="text-xl font-extrabold tracking-tight text-slate-900">
+              <span className="text-xl font-extrabold tracking-tight text-slate-900 tabular-nums transition-all duration-300">
                 {liveReadinessIndex}%
               </span>
               <span
-                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${readinessTone.badge}`}
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                  readyForEstimate
+                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                    : readinessTone.badge
+                }`}
               >
-                {readinessTone.label}
+                {readyForEstimate ? 'Ready for Estimate' : readinessTone.label}
               </span>
             </div>
           </div>
-          <span className="text-[11px] font-medium text-slate-500">
-            6 Dimensions
-          </span>
+
+          <div className="flex flex-col items-end gap-1">
+            <label htmlFor="domain-profile-select" className="sr-only">
+              Domain Profile
+            </label>
+            <select
+              id="domain-profile-select"
+              value={selectedProfile.id}
+              onChange={(e) => onChangeProfile(e.target.value)}
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            >
+              {BUILTIN_PROFILES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <span className="text-[10px] text-slate-600">
+              Gate: ≥{selectedProfile.ready_for_estimate_threshold}%
+              {blockingDimensions.length > 0
+                ? ` · ${blockingDimensions.length} required missing`
+                : ' · All required set'}
+            </span>
+          </div>
         </div>
 
         <div
@@ -191,36 +236,41 @@ export const RightReviewPane: React.FC<RightReviewPaneProps> = ({
               <h3 className="text-[11px] font-bold uppercase tracking-wider text-rose-900">
                 Scope Conflict Alert ({analysis.contradictions.length})
               </h3>
-              <div className="max-h-28 overflow-y-auto space-y-1.5">
+              <div className="max-h-32 overflow-y-auto space-y-1.5">
                 {analysis.contradictions.map((conflict) => (
-                  <div
+                  <button
                     key={conflict.id}
+                    type="button"
                     ref={(el) => {
                       cardRefs.current[conflict.id] = el;
                     }}
                     onClick={() => onSelectCitation(conflict.id)}
-                    className={`cursor-pointer rounded border bg-white/90 p-2 text-[11px] transition ${
+                    className={`w-full text-left rounded border bg-white/95 p-2 text-[11px] transition focus:outline-none focus:ring-2 focus:ring-rose-500 ${
                       activeCardId === conflict.id
-                        ? 'border-rose-500 ring-2 ring-rose-400'
+                        ? 'border-rose-600 ring-2 ring-rose-400'
                         : 'border-rose-200 hover:border-rose-400'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 font-semibold text-rose-900">
-                      <span>{conflict.title}</span>
-                      <span className="rounded bg-rose-100 px-1 py-0.5 text-[9px] font-bold uppercase text-rose-800 border border-rose-200">
+                      <span className="inline-flex items-center gap-1">
+                        <ShieldAlert className="h-3 w-3 text-rose-700 shrink-0" aria-hidden="true" />
+                        Conflict · {conflict.title}
+                      </span>
+                      <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-rose-900 border border-rose-300 shrink-0">
                         {conflict.severity}
                       </span>
                     </div>
+                    <p className="mt-1 text-[11px] text-slate-700">{conflict.reason}</p>
                     <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
                       <span className="rounded bg-rose-100 px-1 py-0.5 font-mono text-rose-900">
                         &ldquo;{conflict.quote_a}&rdquo;
                       </span>
-                      <span className="text-slate-400 font-semibold">vs.</span>
+                      <span className="text-slate-600 font-semibold">vs.</span>
                       <span className="rounded bg-rose-100 px-1 py-0.5 font-mono text-rose-900">
                         &ldquo;{conflict.quote_b}&rdquo;
                       </span>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>

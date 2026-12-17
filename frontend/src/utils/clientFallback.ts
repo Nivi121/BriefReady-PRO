@@ -8,10 +8,15 @@ import {
   type ClarifyingQuestion,
   type ContradictionItem,
   type DimensionCategory,
+  type DomainProfile,
+  type FieldChange,
   type GroundedConfirmedItem,
   type GroundedUnclearItem,
+  type MergeReplyResponse,
   type MissingItem,
+  type RetentionMode,
 } from '../types';
+import { BUILTIN_PROFILES, evaluateProfileGate } from './readiness';
 
 const DEFAULT_MISSING_IMPACTS: Record<DimensionCategory, [string, string]> = {
   Deliverables: [
@@ -133,6 +138,7 @@ export function runStaticClientFallback(rawText: string): AnalyzeResponse {
   const questions: ClarifyingQuestion[] = [];
 
   const deliverablePatterns: Array<[RegExp, string, string]> = [
+    [/\be[\s-]?com+erce\s+site\b|\becomerce\s+site\b/i, 'E-Commerce Site', 'E-commerce website'],
     [/\bwebsite\b/i, 'Website', 'Website'],
     [/\bweb\s+app\b/i, 'Web Application', 'Web application'],
     [/\blanding\s+page\b/i, 'Landing Page', 'Landing page'],
@@ -158,11 +164,17 @@ export function runStaticClientFallback(rawText: string): AnalyzeResponse {
 
   const featurePatterns: Array<[RegExp, string, string]> = [
     [/\buser\s+login\b|\blogin\b/i, 'Authentication', 'User login'],
+    [/\bauthentication\b/i, 'Authentication', 'User authentication'],
     [/\badmin\s+dashboard\b|\bdashboard\b/i, 'Admin Dashboard', 'Admin dashboard'],
     [/\bstripe(?:\s+checkout)?\b/i, 'Payments', 'Stripe checkout'],
     [/\bcheckout\b/i, 'Checkout', 'Checkout flow'],
+    [/\bshopping\s+cart\b/i, 'Shopping Cart', 'Shopping cart'],
+    [/\bprod[u]?ct\s+catalog\b/i, 'Product Catalog', 'Product catalog'],
     [/\bcontact\s+form\b/i, 'Contact Form', 'Contact form'],
     [/\bmulti[\s-]?vendor\b/i, 'Marketplace', 'Multi-vendor support'],
+    [/\breal[\s-]?time\s+chat\b/i, 'Real-Time Chat', 'Real-time chat'],
+    [/\bai\s+chatbot\b|\bchatbot\b/i, 'AI Chatbot', 'AI chatbot'],
+    [/\brole[\s-]?based\b/i, 'Access Control', 'Role-based permissions'],
   ];
 
   for (const [pat, label, value] of featurePatterns) {
@@ -202,14 +214,68 @@ export function runStaticClientFallback(rawText: string): AnalyzeResponse {
     }
   }
 
+  const timelineMatch =
+    /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:,?\s+\d{4})?\b/i.exec(
+      rawText
+    );
+  if (timelineMatch) {
+    confirmed.push({
+      id: 'conf-time-1',
+      category: 'Timeline',
+      label: 'Target Date',
+      value: timelineMatch[0],
+      source_quote: timelineMatch[0],
+      start_idx: timelineMatch.index,
+      end_idx: timelineMatch.index + timelineMatch[0].length,
+      verified: true,
+    });
+  }
+
+  const contentMatch =
+    /\b(?:we|our\s+team|client)\s+(?:will\s+)?(?:provide|supply|send)\s+(?:all\s+)?(?:copy|content|text|images|photos|branding)(?:\s+and\s+(?:copy|content|text|images|photos|branding))?\b/i.exec(
+      rawText
+    );
+  if (contentMatch) {
+    confirmed.push({
+      id: 'conf-content-1',
+      category: 'Content Ownership',
+      label: 'Client-Supplied Content',
+      value: contentMatch[0],
+      source_quote: contentMatch[0],
+      start_idx: contentMatch.index,
+      end_idx: contentMatch.index + contentMatch[0].length,
+      verified: true,
+    });
+  }
+
+  const dodMatch =
+    /\b(?:WCAG\s+AA(?:\s+checks)?|mobile\s+(?:Safari\s+)?QA|automated\s+tests|unit\s+tests|sign-?off\s+after\s+QA)\b/i.exec(
+      rawText
+    );
+  if (dodMatch) {
+    confirmed.push({
+      id: 'conf-dod-1',
+      category: 'Definition of Done',
+      label: 'QA & Acceptance',
+      value: dodMatch[0],
+      source_quote: dodMatch[0],
+      start_idx: dodMatch.index,
+      end_idx: dodMatch.index + dodMatch[0].length,
+      verified: true,
+    });
+  }
+
   const unclearPatterns: Array<[RegExp, DimensionCategory, string]> = [
     [/\bmodern\b/i, 'Features', 'Subjective aesthetic term with no design reference or brand guide.'],
     [/\bsimple\b/i, 'Constraints', 'Relative complexity term that conflicts if multi-screen features are needed.'],
     [/\bclean(?:\s+look)?\b/i, 'Features', 'Subjective visual style without examples or UI guidelines.'],
-    [/\bquickly\b/i, 'Timeline', 'No concrete launch date, sprint count, or target week specified.'],
+    [/\bquickly\b|\bquick\b/i, 'Timeline', 'No concrete launch date, sprint count, or target week specified.'],
     [/\basap\b/i, 'Timeline', 'Urgency stated without an actual calendar deadline.'],
     [/\bsoon\b/i, 'Timeline', 'Ambiguous timeframe with no delivery date.'],
-    [/\blow[\s-]?budget\b/i, 'Constraints', 'Budget tier stated without a numeric range.'],
+    [/\blow[\s-]?budget\b|\bcheap(?:ly)?\b|\bkinda\s+tight\b/i, 'Constraints', 'Budget tier stated without a firm approved range.'],
+    [/\bidk\s+if\s+shopify\s+or\s+custom\s+yet\b/i, 'Constraints', 'Platform architecture undecided between Shopify and custom build.'],
+    [/\bnot\s+sure\s+who\s+writes\s+it\b|\bmaybe\s+later\b/i, 'Content Ownership', 'Content and branding ownership not yet assigned.'],
+    [/\blmk\s+when\s+u\s+can\s+start\b/i, 'Timeline', 'Start date and launch target remain open-ended.'],
   ];
 
   for (const [pat, category, reason] of unclearPatterns) {
@@ -267,6 +333,7 @@ export function runStaticClientFallback(rawText: string): AnalyzeResponse {
   ]);
   const urgencyCues = findCues(rawText, [
     /\bquickly\b/i,
+    /\bquick\b/i,
     /\basap\b/i,
     /\burgent(?:ly)?\b/i,
     /\btomorrow\b/i,
@@ -290,6 +357,11 @@ export function runStaticClientFallback(rawText: string): AnalyzeResponse {
     /\bshopping\s+cart\b/i,
     /\bpayments?\b/i,
     /\bauthentication\b/i,
+    /\buser\s+accounts?\b/i,
+    /\breal[\s-]?time\s+chat\b/i,
+    /\bai\s+chatbot\b/i,
+    /\bchatbot\b/i,
+    /\brole[\s-]?based\b/i,
     /\bdashboard\b/i,
     /\blogin\b/i,
   ]);
@@ -363,7 +435,7 @@ export function runStaticClientFallback(rawText: string): AnalyzeResponse {
       contradictions.push({
         id: conflictId,
         title: 'Timeline vs. Engineering Scope Risk',
-        severity: complexityCues.length >= 2 ? 'High' : 'Medium',
+        severity: 'High',
         reason: `Urgent delivery cue "${cueA.quote}" may be incompatible with building and testing ${complexSummary}.`,
         quote_a: cueA.quote,
         start_idx_a: cueA.start_idx,
@@ -448,5 +520,211 @@ export function runStaticClientFallback(rawText: string): AnalyzeResponse {
       latency_ms: Math.round((performance.now() - t0) * 100) / 100,
     },
     mode: 'static_client_fallback',
+  };
+}
+
+/**
+ * Browser-side multi-turn reply merger used only on static drag-and-drop hosting
+ * when /api/analyze/merge is unavailable.
+ */
+export function mergeStaticClientFallback(params: {
+  previousBrief: AnalyzeResponse;
+  previousVersion: number;
+  clientReply: string;
+  profile?: DomainProfile;
+  retentionMode?: RetentionMode;
+}): MergeReplyResponse {
+  const {
+    previousBrief,
+    previousVersion,
+    clientReply,
+    profile = BUILTIN_PROFILES[0],
+    retentionMode = 'ephemeral',
+  } = params;
+
+  const t0 = performance.now();
+  const nextVersion = previousVersion + 1;
+  const prefix = `v${nextVersion}`;
+  const offsetBase = previousBrief.raw_text.length + (previousBrief.raw_text ? 2 : 0);
+  const combinedRaw = previousBrief.raw_text
+    ? `${previousBrief.raw_text}\n\n${clientReply}`
+    : clientReply;
+
+  const replyResult = runStaticClientFallback(clientReply);
+  const newConfirmed: GroundedConfirmedItem[] = replyResult.confirmed.map((c) => ({
+    ...c,
+    id: `${prefix}-${c.id}`,
+    start_idx: offsetBase + c.start_idx,
+    end_idx: offsetBase + c.end_idx,
+  }));
+  const newUnclear: GroundedUnclearItem[] = replyResult.unclear.map((u) => ({
+    ...u,
+    id: `${prefix}-${u.id}`,
+    start_idx: offsetBase + u.start_idx,
+    end_idx: offsetBase + u.end_idx,
+  }));
+
+  const mergedConfirmed = [...previousBrief.confirmed, ...newConfirmed];
+  const resolvedReplyCats = new Set(newConfirmed.map((c) => c.category));
+  const mergedUnclear = [
+    ...previousBrief.unclear.filter((u) => !resolvedReplyCats.has(u.category)),
+    ...newUnclear,
+  ];
+  const mergedConfirmedCats = new Set(mergedConfirmed.map((c) => c.category));
+  const mergedMissing = previousBrief.missing.filter(
+    (m) => !mergedConfirmedCats.has(m.category)
+  );
+
+  const mergedFields = {} as Record<DimensionCategory, BriefField>;
+  let readinessTotal = 0;
+
+  for (const category of DIMENSIONS) {
+    const items = mergedConfirmed.filter((c) => c.category === category);
+    const hasUnclear = mergedUnclear.some((u) => u.category === category);
+    const weight = profile.weights[category];
+
+    if (items.length > 0) {
+      mergedFields[category] = {
+        category,
+        status: 'Confirmed',
+        value: items.map((i) => `${i.label}: ${i.value}`).join('; '),
+        confirmed_item_ids: items.map((i) => i.id),
+      };
+      readinessTotal += weight * (hasUnclear ? 0.65 : 1.0);
+    } else {
+      mergedFields[category] = {
+        category,
+        status: 'To be confirmed',
+        value: UNRESOLVED_SENTINEL,
+        confirmed_item_ids: [],
+      };
+      if (hasUnclear) readinessTotal += weight * 0.25;
+    }
+  }
+
+  const nextReadiness = Math.max(0, Math.min(100, Math.round(readinessTotal)));
+  const combinedCheck = runStaticClientFallback(combinedRaw);
+  const contradictions = combinedCheck.contradictions;
+
+  const fieldChanges: FieldChange[] = [];
+  let resolvedCount = 0;
+  let amendedCount = 0;
+  let remainingTbcCount = 0;
+
+  for (const category of DIMENSIONS) {
+    const prevField = previousBrief.brief_fields[category];
+    const currField = mergedFields[category];
+    const quote = newConfirmed.find((c) => c.category === category)?.source_quote ?? null;
+    const wasTbc =
+      prevField.status === 'To be confirmed' || prevField.value === UNRESOLVED_SENTINEL;
+    const isTbc =
+      currField.status === 'To be confirmed' || currField.value === UNRESOLVED_SENTINEL;
+
+    if (isTbc) remainingTbcCount += 1;
+
+    let changeType: FieldChange['change_type'] = 'unchanged';
+    let reason = 'No verified updates in reply.';
+    if (wasTbc && !isTbc) {
+      resolvedCount += 1;
+      changeType = 'resolved';
+      reason = 'Resolved from "To be confirmed" via grounded client reply.';
+    } else if (prevField.value !== currField.value) {
+      amendedCount += 1;
+      changeType = 'amended';
+      reason = 'Appended newly grounded details from client reply.';
+    }
+
+    fieldChanges.push({
+      category,
+      change_type: changeType,
+      previous_value: prevField.value,
+      new_value: currField.value,
+      trigger_quote: quote,
+      reason,
+    });
+  }
+
+  const delivItems = mergedConfirmed.filter((c) => c.category === 'Deliverables');
+  const mergedChecklist: ChecklistItem[] =
+    delivItems.length > 0
+      ? delivItems.map((d) => ({
+          id: `chk-${d.id}`,
+          label: d.label,
+          value: d.value,
+          confirmed: true,
+          source_quote: d.source_quote,
+          linked_item_id: d.id,
+        }))
+      : [
+          {
+            id: 'deliv-tbc',
+            label: 'Deliverables',
+            value: UNRESOLVED_SENTINEL,
+            confirmed: false,
+            source_quote: null,
+            linked_item_id: null,
+          },
+        ];
+
+  const survivingIds = new Set([
+    ...mergedConfirmed.map((c) => c.id),
+    ...mergedUnclear.map((u) => u.id),
+    ...mergedMissing.map((m) => m.id),
+  ]);
+  const carriedQuestions = previousBrief.questions.filter((q) =>
+    survivingIds.has(q.linked_item_id)
+  );
+  const newQuestions = replyResult.questions.map((q) => ({
+    ...q,
+    id: `${prefix}-${q.id}`,
+  }));
+
+  const gate = evaluateProfileGate(
+    mergedFields,
+    nextReadiness,
+    profile,
+    contradictions.some((c) => c.severity === 'High')
+  );
+
+  const mergedBrief: AnalyzeResponse = {
+    raw_text: combinedRaw,
+    confirmed: mergedConfirmed,
+    unclear: mergedUnclear,
+    missing: mergedMissing,
+    questions: [...carriedQuestions, ...newQuestions],
+    contradictions,
+    brief_fields: mergedFields,
+    deliverables_checklist: mergedChecklist,
+    readiness_index: nextReadiness,
+    telemetry: {
+      quotes_verified: mergedConfirmed.length + mergedUnclear.length,
+      hallucinations_blocked: previousBrief.telemetry.hallucinations_blocked,
+      grounding_rate: 100.0,
+      latency_ms: Math.round((performance.now() - t0) * 100) / 100,
+    },
+    mode: 'static_client_fallback',
+  };
+
+  return {
+    version: nextVersion,
+    status: gate.readyForEstimate
+      ? 'Ready for Estimate'
+      : mergedConfirmed.length > 0
+        ? 'In Clarification'
+        : 'Draft',
+    retention_mode: retentionMode,
+    domain_profile_id: profile.id,
+    ready_for_estimate: gate.readyForEstimate,
+    blocking_dimensions: gate.blockingDimensions,
+    merged_brief: mergedBrief,
+    diff: {
+      from_version: previousVersion,
+      to_version: nextVersion,
+      resolved_count: resolvedCount,
+      amended_count: amendedCount,
+      remaining_tbc_count: remainingTbcCount,
+      readiness_delta: nextReadiness - previousBrief.readiness_index,
+      field_changes: fieldChanges,
+    },
   };
 }

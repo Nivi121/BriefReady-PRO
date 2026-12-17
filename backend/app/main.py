@@ -7,9 +7,10 @@ from pathlib import Path
 import time
 from typing import Callable, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from .domain_profiles import BUILTIN_DOMAIN_PROFILES, DomainProfile
 from .extractor import (
     GEMINI_MODEL,
     ExtractionConfigError,
@@ -29,6 +30,11 @@ from .schemas import (
     AnalyzeResponse,
     AuditTelemetry,
     GeminiExtractionOutput,
+)
+from .versioning import (
+    MergeReplyRequest,
+    MergeReplyResponse,
+    merge_client_reply,
 )
 
 ExtractorCallable = Callable[
@@ -154,6 +160,44 @@ def create_app(extractor_fn: ExtractorCallable | None = None) -> FastAPI:
             telemetry=telemetry,
             mode=mode,
         )
+
+    @app.get("/api/profiles", response_model=list[DomainProfile])
+    def list_domain_profiles() -> list[DomainProfile]:
+        """Return built-in B2B domain profiles and readiness gates."""
+        return list(BUILTIN_DOMAIN_PROFILES.values())
+
+    @app.post("/api/analyze/merge", response_model=MergeReplyResponse)
+    def merge_reply_endpoint(
+        payload: MergeReplyRequest, response: Response
+    ) -> MergeReplyResponse:
+        """
+        Phase 1 multi-turn clarification merge endpoint.
+
+        Explicitly honors retention_mode: 'ephemeral' guarantees zero server-side
+        persistence and attaches X-BriefReady-Retention: ephemeral.
+        """
+        start_time = time.perf_counter()
+        active_extractor: ExtractorCallable = app.state.extractor_fn
+
+        try:
+            result = merge_client_reply(
+                request=payload,
+                extractor_fn=active_extractor,
+                latency_ms=0.0,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except ExtractionConfigError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except ExtractionTimeoutError as exc:
+            raise HTTPException(status_code=504, detail=str(exc)) from exc
+        except ExtractionUpstreamError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+        elapsed_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+        result.merged_brief.telemetry.latency_ms = elapsed_ms
+        response.headers["X-BriefReady-Retention"] = payload.retention_mode
+        return result
 
     return app
 

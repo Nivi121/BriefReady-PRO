@@ -114,11 +114,12 @@ def test_case_01_empty_and_whitespace_input() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Case 02: Single-Word Input
+# Case 02: Single-Word & Garbage Input ("Website", "asdfgh123")
 # ---------------------------------------------------------------------------
 def test_case_02_single_word_input() -> None:
-    raw_text = "Website"
     client = _make_client()
+
+    raw_text = "Website"
     resp = client.post("/api/analyze", json={"raw_text": raw_text})
     assert resp.status_code == 200
     data = AnalyzeResponse.model_validate(resp.json())
@@ -129,6 +130,14 @@ def test_case_02_single_word_input() -> None:
         raw_text,
         {"Features", "Content Ownership", "Timeline", "Constraints", "Definition of Done"},
     )
+
+    garbage_text = "asdfgh123"
+    resp_garbage = client.post("/api/analyze", json={"raw_text": garbage_text})
+    assert resp_garbage.status_code == 200
+    data_garbage = AnalyzeResponse.model_validate(resp_garbage.json())
+    assert len(data_garbage.confirmed) == 0
+    assert data_garbage.readiness_index == 0
+    _assert_zero_hallucination_invariants(data_garbage, garbage_text, set(DIMENSIONS))
 
 
 # ---------------------------------------------------------------------------
@@ -259,7 +268,17 @@ def test_case_06_budget_urgency_complexity_contradictions() -> None:
     conflict_ids = {c.id for c in data.contradictions}
     assert "conflict-budget-complexity" in conflict_ids
     assert "conflict-timeline-complexity" in conflict_ids
+    assert all(c.severity == "High" for c in data.contradictions)
     _assert_zero_hallucination_invariants(data, raw_text)
+
+    # Also verify "quick" + "AI chatbot" + "real-time chat" triggers High-severity conflict
+    ai_chat_text = "Build a quick minimal website with real-time chat and an AI chatbot."
+    resp_ai = client.post("/api/analyze", json={"raw_text": ai_chat_text})
+    assert resp_ai.status_code == 200
+    data_ai = AnalyzeResponse.model_validate(resp_ai.json())
+    assert len(data_ai.contradictions) >= 2
+    assert all(c.severity == "High" for c in data_ai.contradictions)
+    _assert_zero_hallucination_invariants(data_ai, ai_chat_text)
 
 
 # ---------------------------------------------------------------------------

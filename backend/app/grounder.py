@@ -414,7 +414,8 @@ def ground_extraction(
         elif q.linked_item_id in surviving_ids:
             sanitized_questions.append(q)
         else:
-            sanitized_questions.append(q)
+            # Drop questions referencing unrecognized/orphan item IDs
+            continue
 
     quotes_verified = len(grounded_confirmed) + len(grounded_unclear)
     # After Stage 3 strips every ungrounded claim, 100% of returned quotes are grounded.

@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
   Copy,
   FileText,
+  GitCompare,
   HelpCircle,
   ListChecks,
+  Loader2,
   MessageSquareMore,
   Pencil,
   RotateCcw,
+  Sparkles,
 } from 'lucide-react';
 import {
   DIMENSIONS,
@@ -17,10 +20,14 @@ import {
   type BriefField,
   type ChecklistItem,
   type DimensionCategory,
+  type VersionDiff,
 } from '../types';
 import { formatForChannel, type CopyChannel } from '../utils/copyFormats';
 import type { PiiShieldResult } from '../utils/piiShield';
 import { JudgeAuditDrawer } from './JudgeAuditDrawer';
+
+const SAMPLE_CLIENT_REPLY =
+  'We need user login and a contact form, budget is $3,500, we will provide all copy and images, launch on May 15, 2027, and pass mobile QA.';
 
 interface ActionOutputPaneProps {
   analysis: AnalyzeResponse | null;
@@ -28,6 +35,10 @@ interface ActionOutputPaneProps {
   briefFields: Record<DimensionCategory, BriefField> | null;
   checklist: ChecklistItem[];
   liveReadinessIndex: number;
+  briefVersion: number;
+  versionDiff: VersionDiff | null;
+  isMerging: boolean;
+  onMergeReply: (replyText: string) => void;
   onUpdateBriefField: (category: DimensionCategory, newValue: string) => void;
   onUpdateChecklistItem: (id: string, newValue: string) => void;
 }
@@ -38,16 +49,29 @@ export const ActionOutputPane: React.FC<ActionOutputPaneProps> = ({
   briefFields,
   checklist,
   liveReadinessIndex,
+  briefVersion,
+  versionDiff,
+  isMerging,
+  onMergeReply,
   onUpdateBriefField,
   onUpdateChecklistItem,
 }) => {
-  const [sectionView, setSectionView] = useState<'questions' | 'brief'>('questions');
+  const [sectionView, setSectionView] = useState<'questions' | 'brief' | 'merge'>('questions');
+  const [replyText, setReplyText] = useState('');
   const [editingField, setEditingField] = useState<DimensionCategory | null>(null);
   const [draftFieldValue, setDraftFieldValue] = useState('');
   const [editingCheckId, setEditingCheckId] = useState<string | null>(null);
   const [draftCheckValue, setDraftCheckValue] = useState('');
   const [copyChannel, setCopyChannel] = useState<CopyChannel>('whatsapp');
   const [copiedChannel, setCopiedChannel] = useState<CopyChannel | null>(null);
+
+  useEffect(() => {
+    setEditingField(null);
+    setEditingCheckId(null);
+    if (briefVersion === 1 && !versionDiff) {
+      setReplyText('');
+    }
+  }, [analysis?.raw_text, briefVersion, versionDiff]);
 
   const handleCopy = async (channel: CopyChannel) => {
     if (!analysis || !briefFields) return;
@@ -102,15 +126,20 @@ export const ActionOutputPane: React.FC<ActionOutputPaneProps> = ({
       ) : (
         <>
           {/* Compact View Switcher Strip */}
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3.5 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-              {sectionView === 'questions' ? 'Export & Questions' : 'Editable Brief'}
+              {sectionView === 'questions'
+                ? 'Export & Questions'
+                : sectionView === 'merge'
+                  ? `Reply Loop (v${briefVersion})`
+                  : 'Editable Brief'}
             </span>
-            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[10px] font-semibold">
               {(
                 [
-                  { id: 'questions', label: `Copy & Questions (${analysis.questions.length})` },
-                  { id: 'brief', label: 'Editable Brief & Checklist' },
+                  { id: 'questions', label: `Copy & Qs (${analysis.questions.length})` },
+                  { id: 'merge', label: `Reply → v${briefVersion + 1}` },
+                  { id: 'brief', label: 'Brief' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -130,14 +159,67 @@ export const ActionOutputPane: React.FC<ActionOutputPaneProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto p-3.5 space-y-4 min-h-0">
+            {/* Version Diff Banner when upgraded to v2+ */}
+            {versionDiff && (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 p-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2 font-bold text-indigo-950">
+                  <span className="inline-flex items-center gap-1">
+                    <GitCompare className="h-3.5 w-3.5 text-indigo-700" aria-hidden="true" />
+                    Merged v{versionDiff.from_version} → v{versionDiff.to_version}
+                  </span>
+                  <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-emerald-800 border border-emerald-200">
+                    {versionDiff.readiness_delta >= 0 ? '+' : ''}
+                    {versionDiff.readiness_delta}% Readiness · {versionDiff.resolved_count} Resolved
+                  </span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {versionDiff.field_changes
+                    .filter((fc) => fc.change_type !== 'unchanged')
+                    .map((fc) => (
+                      <span
+                        key={fc.category}
+                        className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-indigo-900 border border-indigo-200"
+                        title={fc.trigger_quote ? `Grounded quote: "${fc.trigger_quote}"` : fc.reason}
+                      >
+                        {fc.category}: {fc.change_type}
+                      </span>
+                    ))}
+                </div>
+              </div>
+            )}
+
             {/* Primary Top View: 1-Click Channel Copy + Prioritized Client Questions */}
             {sectionView === 'questions' && (
               <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/50 px-2.5 py-1.5 text-[11px]">
+                  <span className="text-indigo-950 font-medium">
+                    Got client answers? Merge to v{briefVersion + 1}.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSectionView('merge')}
+                    className="rounded bg-indigo-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-indigo-700"
+                  >
+                    Paste Client Reply
+                  </button>
+                </div>
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
-                      1-Click Copy
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                        1-Click Copy
+                      </span>
+                      {copiedChannel && (
+                        <span
+                          role="status"
+                          aria-live="polite"
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900 border border-emerald-300"
+                        >
+                          <Check className="h-2.5 w-2.5" aria-hidden="true" />
+                          Copied to clipboard!
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap gap-1">
                       {(
                         [
@@ -217,6 +299,102 @@ export const ActionOutputPane: React.FC<ActionOutputPaneProps> = ({
                     })}
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* Multi-Turn Client Reply Merge View (v1 -> v2) */}
+            {sectionView === 'merge' && (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="client-reply-input"
+                      className="text-xs font-bold text-slate-800"
+                    >
+                      Paste Client Follow-Up Reply (v{briefVersion} → v{briefVersion + 1})
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setReplyText(SAMPLE_CLIENT_REPLY)}
+                      className="rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      Fill Sample Reply
+                    </button>
+                  </div>
+                  <textarea
+                    id="client-reply-input"
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    placeholder="Paste the client's answers to your clarifying questions. Only verified claims in their reply will resolve 'To be confirmed' fields..."
+                    className="w-full min-h-[110px] rounded-md border border-slate-300 bg-white p-2.5 text-xs leading-relaxed text-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  />
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-slate-600">
+                      Zero-hallucination merge: unverified claims are blocked.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isMerging || !replyText.trim()}
+                      onClick={() => {
+                        if (!replyText.trim()) return;
+                        onMergeReply(replyText);
+                        setReplyText('');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {isMerging ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          Merging...
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                          Merge into v{briefVersion + 1}
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {versionDiff && (
+                  <div className="rounded-lg border border-slate-200 bg-white p-3">
+                    <h4 className="text-xs font-bold text-slate-800 mb-2">
+                      Version Diff (v{versionDiff.from_version} → v{versionDiff.to_version})
+                    </h4>
+                    <div className="space-y-1.5">
+                      {versionDiff.field_changes.map((fc) => (
+                        <div
+                          key={fc.category}
+                          className="rounded border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between gap-2 font-semibold text-slate-800">
+                            <span>{fc.category}</span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                fc.change_type === 'resolved'
+                                  ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                  : fc.change_type === 'amended'
+                                    ? 'bg-indigo-100 text-indigo-900 border border-indigo-300'
+                                    : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {fc.change_type}
+                            </span>
+                          </div>
+                          {fc.change_type !== 'unchanged' && (
+                            <div className="mt-1 text-[10px] text-slate-700">
+                              <span className="line-through text-slate-500">
+                                {fc.previous_value}
+                              </span>{' '}
+                              → <strong className="text-slate-900">{fc.new_value}</strong>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -393,6 +571,17 @@ export const ActionOutputPane: React.FC<ActionOutputPaneProps> = ({
                                   autoFocus
                                   value={draftCheckValue}
                                   onChange={(e) => setDraftCheckValue(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      onUpdateChecklistItem(
+                                        item.id,
+                                        draftCheckValue.trim() || UNRESOLVED_SENTINEL
+                                      );
+                                      setEditingCheckId(null);
+                                    } else if (e.key === 'Escape') {
+                                      setEditingCheckId(null);
+                                    }
+                                  }}
                                   className="flex-1 rounded border border-indigo-400 px-2 py-0.5 text-xs"
                                 />
                                 <button
