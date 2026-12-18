@@ -7,6 +7,7 @@ import re
 from typing import Literal
 
 from .grounder import DEFAULT_MISSING_IMPACTS
+from .risk_engine import is_negated_match
 from .schemas import (
     DIMENSIONS,
     ClarifyingQuestion,
@@ -129,7 +130,7 @@ def deterministic_offline_extract(raw_text: str) -> GeminiExtractionOutput:
     ]
     for pat, label, val in feature_patterns:
         m = re.search(pat, raw_text, flags=re.IGNORECASE)
-        if m:
+        if m and not is_negated_match(raw_text, m.start()):
             confirmed.append(
                 RawConfirmedItem(
                     id=f"conf-feat-{len(confirmed) + 1}",
@@ -143,7 +144,7 @@ def deterministic_offline_extract(raw_text: str) -> GeminiExtractionOutput:
     # Concrete constraints
     constraint_patterns = [
         (r"\b(?:1[\s-]?page|one[\s-]?page|single[\s-]?page)\b", "Page Count", "1-page layout"),
-        (r"\$\s?\d[\d,]*(?:k)?\b", "Budget Cap", "Explicit budget figure"),
+        (r"(?:(?:USD|EUR|GBP|INR)\s?|[$€£₹]\s?)\d[\d,]*(?:\.\d{1,2})?(?:[kKmM])?\b", "Budget Cap", "Explicit budget figure"),
     ]
     for pat, label, val in constraint_patterns:
         m = re.search(pat, raw_text, flags=re.IGNORECASE)

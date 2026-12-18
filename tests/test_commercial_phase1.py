@@ -163,3 +163,49 @@ def test_list_domain_profiles_endpoint() -> None:
     profiles = resp.json()
     ids = {p["id"] for p in profiles}
     assert {"web_app", "mobile_app", "ui_ux", "data_ai"}.issubset(ids)
+
+
+def test_negated_complexity_and_multicurrency_budget() -> None:
+    client = TestClient(create_app(extractor_fn=_offline_extractor))
+
+    negated = client.post(
+        "/api/analyze",
+        json={
+            "raw_text": "Build a simple 1-page site. No user login and without admin dashboard or Stripe checkout."
+        },
+    ).json()
+    assert negated["contradictions"] == []
+    assert not any(c["category"] == "Features" for c in negated["confirmed"])
+
+    euro = client.post(
+        "/api/analyze",
+        json={"raw_text": "Need a portfolio site with €2,500 budget."},
+    ).json()
+    assert euro["brief_fields"]["Constraints"]["status"] == "Confirmed"
+    assert "€2,500" in euro["brief_fields"]["Constraints"]["value"]
+
+
+def test_v2_merge_drops_stale_questions_and_resolved_timeline_conflict() -> None:
+    client = TestClient(create_app(extractor_fn=_offline_extractor))
+    v1 = client.post(
+        "/api/analyze", json={"raw_text": "Build a modern website quickly"}
+    ).json()
+    v2 = client.post(
+        "/api/analyze/merge",
+        json={
+            "previous_brief": v1,
+            "previous_version": 1,
+            "client_reply": (
+                "We need user login and a contact form, budget is $3,500, "
+                "we will provide all copy and images, launch on May 15, 2027, and pass mobile QA."
+            ),
+            "domain_profile_id": "web_app",
+            "retention_mode": "ephemeral",
+        },
+    ).json()
+    assert v2["ready_for_estimate"] is True
+    assert v2["status"] == "Ready for Estimate"
+    assert v2["merged_brief"]["contradictions"] == []
+    assert not any(
+        "Deliverables" in q["question"] for q in v2["merged_brief"]["questions"]
+    )

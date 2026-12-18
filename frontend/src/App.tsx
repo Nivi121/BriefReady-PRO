@@ -181,7 +181,7 @@ export function App() {
     if (inFlightRef.current || !analysis || !replyText.trim()) return;
     setErrorMsg(null);
 
-    const replyShield = applyPiiShield(replyText, privacyEnabled);
+    const replyShield = applyPiiShield(replyText, privacyEnabled, lastShield);
     const prevBriefForMerge = backendAnalysis ?? analysis;
     inFlightRef.current = true;
     setIsMerging(true);

@@ -51,7 +51,24 @@ interface CueMatch {
   end_idx: number;
 }
 
-function findCues(rawText: string, patterns: RegExp[]): CueMatch[] {
+const NEGATION_WINDOW_RE =
+  /(?:\b(?:no|not|without|skip|exclude|excluding|never)\b|don['’]?t\s+(?:need|want)|do\s+not\s+(?:need|want))[^.!?\n]{0,45}$/i;
+
+function isNegatedMatch(rawText: string, startIdx: number): boolean {
+  const clauseStart = Math.max(0, startIdx - 55);
+  let prefix = rawText.slice(clauseStart, startIdx);
+  for (const sep of ['.', '!', '?', '\n', ';']) {
+    const pos = prefix.lastIndexOf(sep);
+    if (pos !== -1) prefix = prefix.slice(pos + 1);
+  }
+  return NEGATION_WINDOW_RE.test(prefix);
+}
+
+function findCues(
+  rawText: string,
+  patterns: RegExp[],
+  filterNegated = false
+): CueMatch[] {
   const matches: CueMatch[] = [];
   const occupied: Array<[number, number]> = [];
 
@@ -61,6 +78,7 @@ function findCues(rawText: string, patterns: RegExp[]): CueMatch[] {
     let m: RegExpExecArray | null;
     while ((m = pat.exec(rawText)) !== null) {
       const start = m.index;
+      if (filterNegated && isNegatedMatch(rawText, start)) continue;
       const end = start + m[0].length;
       const overlaps = occupied.some(([oStart, oEnd]) => !(end <= oStart || start >= oEnd));
       if (!overlaps) {
@@ -179,7 +197,7 @@ export function runStaticClientFallback(rawText: string): AnalyzeResponse {
 
   for (const [pat, label, value] of featurePatterns) {
     const m = pat.exec(rawText);
-    if (m) {
+    if (m && !isNegatedMatch(rawText, m.index)) {
       confirmed.push({
         id: `conf-feat-${confirmed.length + 1}`,
         category: 'Features',
@@ -195,7 +213,7 @@ export function runStaticClientFallback(rawText: string): AnalyzeResponse {
 
   const constraintPatterns: Array<[RegExp, string, string]> = [
     [/\b(?:1[\s-]?page|one[\s-]?page|single[\s-]?page)\b/i, 'Page Count', '1-page layout'],
-    [/\$\s?\d[\d,]*(?:k)?\b/i, 'Budget Cap', 'Explicit budget figure'],
+    [/(?:(?:USD|EUR|GBP|INR)\s?|[$€£₹]\s?)\d[\d,]*(?:\.\d{1,2})?(?:[kKmM])?\b/i, 'Budget Cap', 'Explicit budget figure'],
   ];
 
   for (const [pat, label, val] of constraintPatterns) {
@@ -345,26 +363,30 @@ export function runStaticClientFallback(rawText: string): AnalyzeResponse {
     /\bsmall\s+budget\b/i,
     /\bcheap(?:ly)?\b/i,
   ]);
-  const complexityCues = findCues(rawText, [
-    /\buser\s+login\b/i,
-    /\badmin\s+dashboard\b/i,
-    /\badmin\s+panel\b/i,
-    /\bstripe(?:\s+checkout)?\b/i,
-    /\bcheckout\b/i,
-    /\bmulti[\s-]?vendor\b/i,
-    /\bmarketplace\b/i,
-    /\be[\s-]?commerce\b/i,
-    /\bshopping\s+cart\b/i,
-    /\bpayments?\b/i,
-    /\bauthentication\b/i,
-    /\buser\s+accounts?\b/i,
-    /\breal[\s-]?time\s+chat\b/i,
-    /\bai\s+chatbot\b/i,
-    /\bchatbot\b/i,
-    /\brole[\s-]?based\b/i,
-    /\bdashboard\b/i,
-    /\blogin\b/i,
-  ]);
+  const complexityCues = findCues(
+    rawText,
+    [
+      /\buser\s+login\b/i,
+      /\badmin\s+dashboard\b/i,
+      /\badmin\s+panel\b/i,
+      /\bstripe(?:\s+checkout)?\b/i,
+      /\bcheckout\b/i,
+      /\bmulti[\s-]?vendor\b/i,
+      /\bmarketplace\b/i,
+      /\be[\s-]?commerce\b/i,
+      /\bshopping\s+cart\b/i,
+      /\bpayments?\b/i,
+      /\bauthentication\b/i,
+      /\buser\s+accounts?\b/i,
+      /\breal[\s-]?time\s+chat\b/i,
+      /\bai\s+chatbot\b/i,
+      /\bchatbot\b/i,
+      /\brole[\s-]?based\b/i,
+      /\bdashboard\b/i,
+      /\blogin\b/i,
+    ],
+    true
+  );
 
   const contradictions: ContradictionItem[] = [];
   if (complexityCues.length > 0) {
@@ -604,7 +626,26 @@ export function mergeStaticClientFallback(params: {
 
   const nextReadiness = Math.max(0, Math.min(100, Math.round(readinessTotal)));
   const combinedCheck = runStaticClientFallback(combinedRaw);
-  const contradictions = combinedCheck.contradictions;
+  let contradictions = combinedCheck.contradictions;
+
+  const resolvedConflictIds = new Set<string>();
+  if (
+    resolvedReplyCats.has('Timeline') &&
+    !newUnclear.some((u) => u.category === 'Timeline')
+  ) {
+    resolvedConflictIds.add('conflict-timeline-complexity');
+  }
+  if (
+    newConfirmed.some(
+      (c) => c.category === 'Constraints' && c.label.toLowerCase().includes('budget')
+    ) &&
+    !newUnclear.some((u) => u.category === 'Constraints')
+  ) {
+    resolvedConflictIds.add('conflict-budget-complexity');
+  }
+  if (resolvedConflictIds.size > 0) {
+    contradictions = contradictions.filter((c) => !resolvedConflictIds.has(c.id));
+  }
 
   const fieldChanges: FieldChange[] = [];
   let resolvedCount = 0;
@@ -674,10 +715,17 @@ export function mergeStaticClientFallback(params: {
   const carriedQuestions = previousBrief.questions.filter((q) =>
     survivingIds.has(q.linked_item_id)
   );
-  const newQuestions = replyResult.questions.map((q) => ({
-    ...q,
-    id: `${prefix}-${q.id}`,
-  }));
+  const staleMissingIds = new Set(
+    replyResult.missing
+      .filter((m) => mergedConfirmedCats.has(m.category))
+      .map((m) => m.id)
+  );
+  const newQuestions = replyResult.questions
+    .filter((q) => !staleMissingIds.has(q.linked_item_id))
+    .map((q) => ({
+      ...q,
+      id: `${prefix}-${q.id}`,
+    }));
 
   const gate = evaluateProfileGate(
     mergedFields,

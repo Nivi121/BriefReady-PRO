@@ -37,9 +37,35 @@ interface RawMatch {
 
 const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 
-// Matches phone numbers with country code, separators, or parentheses (min 7 digits, excludes plain years/prices)
+// Matches phone numbers with country code (including +91 98765 43210),
+// parentheses, separators, or plain 10-digit numbers while excluding currency values & dates.
 const PHONE_REGEX =
-  /(?<!\$)(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}\b/g;
+  /(?<!\$)(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,5}[\s.-])\d{3,5}(?:[\s.-]\d{3,5})?\b|(?<!\d)\d{10}(?!\d)/g;
+
+const NON_PERSON_TOKENS = new Set([
+  'team',
+  'support',
+  'sales',
+  'admin',
+  'client',
+  'user',
+  'page',
+  'form',
+  'site',
+  'app',
+  'today',
+  'now',
+  'soon',
+  'us',
+  'project',
+  'scope',
+  'brief',
+  'stripe',
+  'checkout',
+  'next',
+  'month',
+  'week',
+]);
 
 // Matches company names with explicit legal suffixes or contextual labels
 const ORG_SUFFIX_REGEX =
@@ -78,6 +104,11 @@ function collectMatches(text: string): RawMatch[] {
         if (digits.length < 7 || digits.length > 15) continue;
       }
 
+      if (category === 'PERSON') {
+        const words = value.toLowerCase().split(/\s+/);
+        if (words.some((w) => NON_PERSON_TOKENS.has(w))) continue;
+      }
+
       candidates.push({ start, end, original: value, category });
     }
   };
@@ -110,7 +141,8 @@ function collectMatches(text: string): RawMatch[] {
  */
 export function applyPiiShield(
   originalText: string,
-  enabled: boolean
+  enabled: boolean,
+  existingShield?: PiiShieldResult | null
 ): PiiShieldResult {
   if (!enabled || !originalText) {
     return {
@@ -160,6 +192,12 @@ export function applyPiiShield(
     ORG: 0,
   };
   const valueToToken = new Map<string, string>();
+  if (existingShield?.enabled) {
+    for (const entry of existingShield.entries) {
+      counters[entry.category] += 1;
+      valueToToken.set(`${entry.category}:${entry.original.toLowerCase()}`, entry.token);
+    }
+  }
   const tokenMap: Record<string, string> = {};
   const entries: PiiTokenEntry[] = [];
   const segments: ShieldSegment[] = [];

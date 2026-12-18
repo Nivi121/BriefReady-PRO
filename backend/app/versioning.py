@@ -279,6 +279,11 @@ def merge_client_reply(
         for q in prev.questions
         if q.linked_item_id in surviving_question_links
     ]
+
+    # Exclude missing-dimension questions for dimensions already confirmed in merged_confirmed_cats
+    stale_missing_ids = {
+        m.id for m in reply_grounding.missing if m.category in merged_confirmed_cats
+    }
     new_questions = [
         ClarifyingQuestion(
             id=f"{prefix}-{q.id}",
@@ -292,11 +297,35 @@ def merge_client_reply(
             ),
         )
         for q in reply_grounding.questions
+        if q.linked_item_id not in stale_missing_ids
     ]
 
     contradictions, updated_questions = detect_contradictions(
         combined_raw, carried_questions + new_questions
     )
+
+    # If the client reply explicitly resolved Timeline or numeric Budget without
+    # adding new unclear cues for that dimension, clear the resolved contradiction.
+    resolved_conflict_ids: set[str] = set()
+    if "Timeline" in resolved_categories_in_reply and not any(
+        u.category == "Timeline" for u in new_unclear
+    ):
+        resolved_conflict_ids.add("conflict-timeline-complexity")
+    if any(
+        c.category == "Constraints" and "budget" in c.label.lower()
+        for c in new_confirmed
+    ) and not any(u.category == "Constraints" for u in new_unclear):
+        resolved_conflict_ids.add("conflict-budget-complexity")
+
+    if resolved_conflict_ids:
+        contradictions = [
+            c for c in contradictions if c.id not in resolved_conflict_ids
+        ]
+        updated_questions = [
+            q
+            for q in updated_questions
+            if q.linked_item_id not in resolved_conflict_ids
+        ]
 
     eval_result = evaluate_readiness_with_profile(
         confirmed_categories=(c.category for c in merged_confirmed),

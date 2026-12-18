@@ -92,6 +92,24 @@ _COMPLEXITY_PATTERNS = [
 ]
 
 
+_NEGATION_WINDOW_RE = re.compile(
+    r"(?:\b(?:no|not|without|skip|exclude|excluding|never)\b|don['’]?t\s+(?:need|want)|do\s+not\s+(?:need|want))[^.!?\n]{0,45}$",
+    flags=re.IGNORECASE,
+)
+
+
+def is_negated_match(raw_text: str, start_idx: int) -> bool:
+    """Return True when a match is preceded by a negation cue in the same clause."""
+    clause_start = max(0, start_idx - 55)
+    prefix = raw_text[clause_start:start_idx]
+    # Stop at the nearest sentence/clause break
+    for sep in (".", "!", "?", "\n", ";"):
+        pos = prefix.rfind(sep)
+        if pos != -1:
+            prefix = prefix[pos + 1 :]
+    return bool(_NEGATION_WINDOW_RE.search(prefix))
+
+
 def _find_cues(raw_text: str, patterns: list[str], group: str) -> list[CueMatch]:
     """Find non-overlapping symbolic cue matches in raw_text, sorted by position."""
     matches: list[CueMatch] = []
@@ -100,6 +118,8 @@ def _find_cues(raw_text: str, patterns: list[str], group: str) -> list[CueMatch]
     for pat in patterns:
         for m in re.finditer(pat, raw_text, flags=re.IGNORECASE):
             start, end = m.span()
+            if group == "complexity" and is_negated_match(raw_text, start):
+                continue
             overlaps = any(
                 not (end <= o_start or start >= o_end) for o_start, o_end in occupied
             )
